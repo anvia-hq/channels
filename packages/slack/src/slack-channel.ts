@@ -13,17 +13,18 @@ import { reportChannelError, validateOutboundChannelMessage } from "@anvia/chann
 import { parseSlackMessageId, validateSlackId, validateSlackTimestamp } from "./identifiers.js";
 import { normalizeSlackEvent } from "./normalize.js";
 import { SlackSocketTransport } from "./slack-socket-transport.js";
+import type { SlackSocketTransportOptions } from "./slack-socket-transport.js";
 import type { SlackSocketEvent, SlackTransport } from "./types.js";
 
 const MAX_MESSAGE_LENGTH = 4_000;
 
 export type SlackChannelErrorContext = Readonly<{
   operation: "socket" | "handle";
-  event?: SlackSocketEvent;
+  event?: SlackSocketEvent | undefined;
 }>;
 
 type SlackChannelCommonOptions = Readonly<{
-  onError?: (error: unknown, context: SlackChannelErrorContext) => void | Promise<void>;
+  onError?: ((error: unknown, context: SlackChannelErrorContext) => void | Promise<void>) | undefined;
 }>;
 
 export type SlackChannelOptions = SlackChannelCommonOptions &
@@ -31,8 +32,8 @@ export type SlackChannelOptions = SlackChannelCommonOptions &
     | Readonly<{
         appToken: string;
         botToken: string;
-        fetch?: typeof globalThis.fetch;
-        maximumAttachmentBytes?: number;
+        fetch?: typeof globalThis.fetch | undefined;
+        maximumAttachmentBytes?: number | undefined;
         transport?: never;
       }>
     | Readonly<{
@@ -72,23 +73,13 @@ export class SlackChannel implements Channel<SlackSocketEvent> {
       return;
     }
 
-    const transportOptions: {
-      appToken: string;
-      botToken: string;
-      fetch?: typeof globalThis.fetch;
-      maximumAttachmentBytes?: number;
-      onError: (error: unknown) => Promise<void>;
-    } = {
+    const transportOptions: SlackSocketTransportOptions = {
       appToken: options.appToken,
       botToken: options.botToken,
+      fetch: options.fetch,
+      maximumAttachmentBytes: options.maximumAttachmentBytes,
       onError: (error) => this.reportError(error, { operation: "socket" }),
     };
-
-    if (options.fetch !== undefined) transportOptions.fetch = options.fetch;
-
-    if (options.maximumAttachmentBytes !== undefined) {
-      transportOptions.maximumAttachmentBytes = options.maximumAttachmentBytes;
-    }
 
     this.transport = new SlackSocketTransport(transportOptions);
   }

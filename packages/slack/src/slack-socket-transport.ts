@@ -32,9 +32,9 @@ const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 export type SlackSocketTransportOptions = Readonly<{
   appToken: string;
   botToken: string;
-  fetch?: typeof globalThis.fetch;
-  maximumAttachmentBytes?: number;
-  onError?: (error: unknown) => void | Promise<void>;
+  fetch?: typeof globalThis.fetch | undefined;
+  maximumAttachmentBytes?: number | undefined;
+  onError?: ((error: unknown) => void | Promise<void>) | undefined;
 }>;
 
 export class SlackSocketTransport implements SlackTransport {

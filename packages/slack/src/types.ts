@@ -6,7 +6,7 @@ export type SlackFile = Readonly<{
   id: string;
   name: string;
   mediaType: string;
-  size?: number;
+  size?: number | undefined;
   privateDownloadUrl: string;
 }>;
 
@@ -22,9 +22,9 @@ export type SlackSocketMessage = Readonly<{
   channelId: string;
   channelType: SlackChannelType;
   timestamp: string;
-  threadTimestamp?: string;
+  threadTimestamp?: string | undefined;
   senderId: string;
-  senderDisplayName?: string;
+  senderDisplayName?: string | undefined;
   senderBot: boolean;
   text: string;
   files: readonly SlackFile[];
@@ -38,9 +38,9 @@ export type SlackSocketAction = Readonly<{
   channelId: string;
   channelType: SlackChannelType;
   messageTimestamp: string;
-  threadTimestamp?: string;
+  threadTimestamp?: string | undefined;
   senderId: string;
-  senderDisplayName?: string;
+  senderDisplayName?: string | undefined;
   actionId: string;
   actionTimestamp: string;
   botUserId: string;
@@ -53,9 +53,9 @@ export type SlackSocketMessageEdited = Readonly<{
   channelId: string;
   channelType: SlackChannelType;
   messageTimestamp: string;
-  threadTimestamp?: string;
+  threadTimestamp?: string | undefined;
   senderId: string;
-  senderDisplayName?: string;
+  senderDisplayName?: string | undefined;
   senderBot: boolean;
   text: string;
   files: readonly SlackFile[];
@@ -69,7 +69,7 @@ export type SlackSocketMessageDeleted = Readonly<{
   channelId: string;
   channelType: SlackChannelType;
   messageTimestamp: string;
-  threadTimestamp?: string;
+  threadTimestamp?: string | undefined;
   botUserId: string;
 }>;
 
@@ -80,7 +80,7 @@ export type SlackSocketReaction = Readonly<{
   channelId: string;
   channelType: SlackChannelType;
   messageTimestamp: string;
-  threadTimestamp?: string;
+  threadTimestamp?: string | undefined;
   senderId: string;
   reaction: string;
   removed: boolean;
@@ -95,7 +95,7 @@ export type SlackSocketCommand = Readonly<{
   channelId: string;
   channelType: SlackChannelType;
   senderId: string;
-  senderDisplayName?: string;
+  senderDisplayName?: string | undefined;
 
   name: string;
 
@@ -112,10 +112,10 @@ export type SlackSocketEvent =
   | SlackSocketReaction;
 
 export type SlackSentMessage = Readonly<{
-  fileIds?: readonly string[];
+  fileIds?: readonly string[] | undefined;
   channelId: string;
   timestamp: string;
-  threadTimestamp?: string;
+  threadTimestamp?: string | undefined;
 }>;
 
 export type SlackTransportHandler = (event: SlackSocketEvent) => Promise<void>;
