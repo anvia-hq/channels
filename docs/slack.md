@@ -140,10 +140,45 @@ Incoming private file URLs are retained only inside the validated Slack transpor
 the token-bearing URL is never placed in the agent prompt.
 
 The adapter escapes Slack control mentions such as `<@U123>` and `<!channel>` in outbound text so
-model-generated output does not unexpectedly notify users or channels.
+model-generated output does not unexpectedly notify users or channels. Pass
+`allowedMentionUserIds: ["U123"]` to let specific `<@U…>` mentions through, or call
+`sanitizeSlackMentions(text, { allowedMentionUserIds })` directly.
 
-Slack has no general bot typing-indicator API, so `channel.capabilities.typing` is absent. Use the
-channel-agent placeholder if the user needs progress feedback.
+### Thread status
+
+`channel.setThreadStatus(address, "Analyzing charts…")` calls `assistant.threads.setStatus` (scope
+`assistant:write`, assistant threads only); an empty string clears it. Configure
+`slack({ threadStatus: "Thinking…" })` to also advertise `capabilities.typing` and map `showTyping`
+to that status. Without `threadStatus`, `capabilities.typing` stays absent and the channel-agent
+placeholder provides progress feedback.
+
+### Outbound-only and persona delivery
+
+Omit `appToken` for a send-only channel that never opens Socket Mode: `slack({ botToken })`.
+`start()` rejects on such a channel. Use it for agent bots that only post. Options:
+
+- `persona: { username, iconUrl, iconEmoji }` overrides the sender identity of text messages
+  (`chat:write.customize`). Slack ignores personas on file uploads.
+- `timeoutMs` bounds each Web API request. Slack `429` responses are retried after `Retry-After` by
+  the Web API client.
+
+### References, files, and identity helpers
+
+- `slackMessageRef(event)` builds the `{ id, address }` handle for an inbound event, so
+  `channel.react(ref, "eyes")`, `edit`, and `delete` work on user messages without constructing a
+  sent-message handle by hand.
+- `channel.sendFiles(address, { text, files: [{ filename, bytes }], replyToMessageId })` uploads
+  `Uint8Array` data with no base64 round trip. All files in a call publish as one message.
+- `downloadSlackAttachment(url, { botToken, maximumBytes, signal })` downloads a Slack file in a
+  worker that only has the serialized `event.raw.files[].privateDownloadUrl`. It accepts Slack HTTPS
+  URLs only, rejects redirects, and enforces the byte limit (20 MiB by default).
+- `createSlackUserDirectory({ botToken })` caches `users.info` display names (`users:read`). Pass it
+  as `slack({ userDirectory })` to fill `sender.displayName`. Failed lookups are reported to
+  `onError` and the event is still delivered.
+- `mentionedBot` also matches the app's bot ID (`<@B…>` from Slack mobile). Add other bots with
+  `mentionIds: ["U…"]`.
+- Raw `channelType` is `undefined` when Slack omits it (reactions, commands); the normalized
+  conversation kind is then inferred from the channel ID (`D…` is direct).
 
 ## Agent integration
 

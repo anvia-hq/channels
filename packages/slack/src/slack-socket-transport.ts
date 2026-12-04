@@ -1,15 +1,10 @@
 import { SocketModeClient } from "@slack/socket-mode";
-import type { ChannelAttachmentData, ChannelMessage } from "@anvia/channel";
 import { BoundedSet, isRecord, reportErrorSafely } from "@anvia/channel/adapter";
-import type { Mutable } from "@anvia/channel/adapter";
-import { ignoreSlackMissing } from "./file-delivery.js";
-import { isSlackDownloadUrl, isSlackId, isSlackTimestamp } from "./identifiers.js";
-import {
-  createSlackWebClient,
-  sanitizeSlackMessage,
-  slackMessageBody,
-} from "./slack-web-client.js";
+import { isSlackId } from "./identifiers.js";
+import { slackMessageBody } from "./slack-web-client.js";
 import type { SlackWebClient } from "./slack-web-client.js";
+import { SlackWebTransport, validateToken } from "./slack-web-transport.js";
+import type { SlackWebTransportOptions } from "./slack-web-transport.js";
 import {
   parseSlackSocketCommand,
   parseSlackSocketEvent,
@@ -17,7 +12,6 @@ import {
 } from "./socket-event.js";
 import type {
   SlackIdentity,
-  SlackSentMessage,
   SlackSocketEvent,
   SlackTransport,
   SlackTransportHandler,
@@ -27,21 +21,16 @@ export { slackMessageBody };
 export type { SlackWebClient };
 
 const MAX_REMEMBERED_KEYS = 1_000;
-const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
-export type SlackSocketTransportOptions = Readonly<{
-  appToken: string;
-  botToken: string;
-  fetch?: typeof globalThis.fetch;
-  maximumAttachmentBytes?: number;
-  onError?: (error: unknown) => void | Promise<void>;
-}>;
+export type SlackSocketTransportOptions = SlackWebTransportOptions &
+  Readonly<{
+    appToken: string;
+    onError?: ((error: unknown) => void | Promise<void>) | undefined;
+  }>;
 
-export class SlackSocketTransport implements SlackTransport {
+export class SlackSocketTransport extends SlackWebTransport implements SlackTransport {
   private readonly socket: SocketModeClient;
-  private readonly web: SlackWebClient;
   private readonly onError: SlackSocketTransportOptions["onError"];
-  private readonly maximumAttachmentBytes: number;
   private readonly deliveries = new Set<Promise<void>>();
   private readonly handledEvents = new BoundedSet<string>(MAX_REMEMBERED_KEYS);
   private readonly activeEvents = new BoundedSet<string>(MAX_REMEMBERED_KEYS);
@@ -50,17 +39,10 @@ export class SlackSocketTransport implements SlackTransport {
   private running = false;
 
   constructor(options: SlackSocketTransportOptions, webClient?: SlackWebClient) {
+    super(options, webClient);
     validateToken(options.appToken, "Slack app-level token");
-    validateToken(options.botToken, "Slack bot token");
     this.socket = new SocketModeClient({ appToken: options.appToken });
-    this.web =
-      webClient ?? createSlackWebClient(options.botToken, options.fetch ?? globalThis.fetch);
     this.onError = options.onError;
-    this.maximumAttachmentBytes = options.maximumAttachmentBytes ?? DEFAULT_MAX_ATTACHMENT_BYTES;
-
-    if (!Number.isSafeInteger(this.maximumAttachmentBytes) || this.maximumAttachmentBytes <= 0) {
-      throw new TypeError("Slack maximum attachment size must be a positive integer");
-    }
 
     this.socket.on("reconnecting", () => {
       void this.reportError(new Error("Slack Socket Mode connection lost; reconnecting"));
@@ -70,7 +52,7 @@ export class SlackSocketTransport implements SlackTransport {
     });
   }
 
-  async start(handler: SlackTransportHandler): Promise<void> {
+  override async start(handler: SlackTransportHandler): Promise<void> {
     if (this.running) {
       throw new Error("Slack Socket Mode transport is already running");
     }
@@ -120,7 +102,7 @@ export class SlackSocketTransport implements SlackTransport {
     }
   }
 
-  async stop(): Promise<void> {
+  override async stop(): Promise<void> {
     if (!this.running) return;
 
     this.running = false;
@@ -137,84 +119,6 @@ export class SlackSocketTransport implements SlackTransport {
     }
   }
 
-  async send(
-    channelId: string,
-    threadTimestamp: string | undefined,
-    message: ChannelMessage,
-  ): Promise<SlackSentMessage> {
-    const sanitized = sanitizeSlackMessage(message);
-
-    if ((message.attachments?.length ?? 0) > 0) {
-      return this.web.postFileMessage(
-        channelId,
-        threadTimestamp,
-        sanitized,
-        this.maximumAttachmentBytes,
-      );
-    }
-
-    return sentMessage(
-      await this.web.postMessage(channelId, threadTimestamp, sanitized),
-      threadTimestamp,
-    );
-  }
-
-  async edit(channelId: string, timestamp: string, message: ChannelMessage): Promise<void> {
-    await this.web.updateMessage(channelId, timestamp, sanitizeSlackMessage(message));
-  }
-
-  async delete(channelId: string, timestamp: string, fileIds?: readonly string[]): Promise<void> {
-    if (fileIds === undefined || fileIds.length === 0) {
-      await this.web.deleteMessage(channelId, timestamp);
-      return;
-    }
-
-    const results = await Promise.allSettled(
-      fileIds.map((fileId) =>
-        ignoreSlackMissing(() => this.web.deleteFile(fileId), "file_not_found"),
-      ),
-    );
-    const failures: unknown[] = results.flatMap((result) =>
-      result.status === "rejected" ? [result.reason] : [],
-    );
-
-    try {
-      await ignoreSlackMissing(
-        () => this.web.deleteMessage(channelId, timestamp),
-        "message_not_found",
-      );
-    } catch (error) {
-      failures.push(error);
-    }
-
-    if (failures.length > 0) {
-      throw new AggregateError(failures, "Slack message deletion was incomplete");
-    }
-  }
-
-  async react(channelId: string, timestamp: string, reaction: string): Promise<void> {
-    await this.web.addReaction(channelId, timestamp, reaction.replace(/^:|:$/g, ""));
-  }
-
-  async removeReaction(channelId: string, timestamp: string, reaction: string): Promise<void> {
-    await this.web.removeReaction(channelId, timestamp, reaction.replace(/^:|:$/g, ""));
-  }
-
-  async loadAttachment(
-    file: Parameters<SlackTransport["loadAttachment"]>[0],
-    signal?: AbortSignal,
-  ): Promise<ChannelAttachmentData> {
-    if (file.size !== undefined && file.size > this.maximumAttachmentBytes) {
-      throw new RangeError(`Slack attachment must not exceed ${this.maximumAttachmentBytes} bytes`);
-    }
-
-    if (!isSlackDownloadUrl(file.privateDownloadUrl)) {
-      throw new TypeError("Slack attachment download URL is not a Slack-controlled HTTPS URL");
-    }
-
-    return this.web.downloadFile(file.privateDownloadUrl, this.maximumAttachmentBytes, signal);
-  }
-
   private async authenticate(): Promise<SlackIdentity> {
     const response = await this.web.authenticate();
 
@@ -222,7 +126,11 @@ export class SlackSocketTransport implements SlackTransport {
       throw new TypeError("Slack auth.test response is invalid");
     }
 
-    return { teamId: response.team_id, botUserId: response.user_id };
+    return {
+      teamId: response.team_id,
+      botUserId: response.user_id,
+      botId: isSlackId(response.bot_id) ? response.bot_id : undefined,
+    };
   }
 
   private async receive(
@@ -313,29 +221,4 @@ function socketRequest(value: unknown):
     body: value.body,
     ack: async () => ack(),
   };
-}
-
-function sentMessage(value: unknown, fallbackThread: string | undefined): SlackSentMessage {
-  if (!isRecord(value) || !isSlackId(value.channel) || !isSlackTimestamp(value.ts)) {
-    throw new TypeError("Slack chat.postMessage response is invalid");
-  }
-
-  const responseThread =
-    isRecord(value.message) && isSlackTimestamp(value.message.thread_ts)
-      ? value.message.thread_ts
-      : fallbackThread;
-  const sent: Mutable<SlackSentMessage> = {
-    channelId: value.channel,
-    timestamp: value.ts,
-  };
-
-  if (responseThread !== undefined) sent.threadTimestamp = responseThread;
-
-  return sent;
-}
-
-function validateToken(value: string, label: string): void {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new TypeError(`${label} must not be empty`);
-  }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { SlackSocketTransport } from "../src/index.js";
+import { SlackSocketTransport, SlackWebTransport } from "../src/index.js";
 import type { SlackTransportHandler, SlackWebClient } from "../src/index.js";
 import { slackMessageBody } from "../src/slack-socket-transport.js";
 
@@ -515,6 +515,8 @@ type FakeWebClient = Readonly<{
   deleteFile: ReturnType<typeof vi.fn<SlackWebClient["deleteFile"]>>;
   postFileMessage: ReturnType<typeof vi.fn<SlackWebClient["postFileMessage"]>>;
   downloadFile: ReturnType<typeof vi.fn<SlackWebClient["downloadFile"]>>;
+  postFiles: ReturnType<typeof vi.fn<SlackWebClient["postFiles"]>>;
+  setThreadStatus: ReturnType<typeof vi.fn<SlackWebClient["setThreadStatus"]>>;
 }>;
 
 function fakeWebClient(): FakeWebClient {
@@ -530,10 +532,15 @@ function fakeWebClient(): FakeWebClient {
   const postFileMessage = vi
     .fn<SlackWebClient["postFileMessage"]>()
     .mockResolvedValue({ channelId: "C1", timestamp: "1700000001.000002", fileIds: ["F1"] });
-  const downloadFile = vi.fn<SlackWebClient["downloadFile"]>().mockResolvedValue({
-    type: "data",
-    data: "ZmFrZQ==",
-  });
+  const downloadFile = vi
+    .fn<SlackWebClient["downloadFile"]>()
+    .mockResolvedValue(new TextEncoder().encode("fake"));
+  const postFiles = vi
+    .fn<SlackWebClient["postFiles"]>()
+    .mockResolvedValue({ channelId: "C1", timestamp: "1700000001.000002", fileIds: ["F1"] });
+  const setThreadStatus = vi
+    .fn<SlackWebClient["setThreadStatus"]>()
+    .mockResolvedValue({ ok: true });
   return {
     web: {
       authenticate,
@@ -543,8 +550,10 @@ function fakeWebClient(): FakeWebClient {
       addReaction,
       removeReaction,
       postFileMessage,
+      postFiles,
       deleteFile,
       downloadFile,
+      setThreadStatus,
     },
     authenticate,
     postMessage,
@@ -553,8 +562,10 @@ function fakeWebClient(): FakeWebClient {
     addReaction,
     removeReaction,
     postFileMessage,
+    postFiles,
     deleteFile,
     downloadFile,
+    setThreadStatus,
   };
 }
 
@@ -597,3 +608,35 @@ function messageRequest(
     },
   };
 }
+
+describe("SlackWebTransport", () => {
+  it("keeps allowlisted mentions, groups raw-byte uploads, and sets thread status", async () => {
+    const fake = fakeWebClient();
+    fake.postMessage.mockResolvedValue({ ok: true, channel: "C1", ts: "1700000001.000002" });
+    const transport = new SlackWebTransport(
+      { botToken: "xoxb-test", allowedMentionUserIds: ["U1"], maximumAttachmentBytes: 4 },
+      fake.web,
+    );
+
+    await transport.send("C1", undefined, { text: "<@U1> <@U2> <!here>" });
+    await transport.sendFiles("C1", "1700000000.000001", { text: "files" }, [
+      { filename: "a.txt", bytes: new Uint8Array([1]) },
+      { filename: "b.txt", bytes: new Uint8Array([2]) },
+    ]);
+    await transport.setThreadStatus("C1", "1700000000.000001", "Thinking…");
+
+    expect(fake.postMessage).toHaveBeenCalledWith(
+      "C1",
+      undefined,
+      expect.objectContaining({ text: "<@U1> &lt;@U2&gt; &lt;!here&gt;" }),
+    );
+    expect(fake.postFiles).toHaveBeenCalledOnce();
+    expect(fake.postFiles.mock.calls[0]?.[3]).toHaveLength(2);
+    expect(fake.setThreadStatus).toHaveBeenCalledWith("C1", "1700000000.000001", "Thinking…");
+    await expect(
+      transport.sendFiles("C1", undefined, { text: "big" }, [
+        { filename: "c.bin", bytes: new Uint8Array(5) },
+      ]),
+    ).rejects.toBeInstanceOf(RangeError);
+  });
+});
