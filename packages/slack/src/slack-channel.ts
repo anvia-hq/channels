@@ -3,6 +3,8 @@ import type {
   ChannelAddress,
   ChannelAttachment,
   ChannelAttachmentData,
+  ChannelCapabilities,
+  ChannelEvent,
   ChannelEventHandler,
   ChannelMessage,
   ChannelMessageEvent,
@@ -13,8 +15,15 @@ import { reportChannelError, validateOutboundChannelMessage } from "@anvia/chann
 import { parseSlackMessageId, validateSlackId, validateSlackTimestamp } from "./identifiers.js";
 import { normalizeSlackEvent } from "./normalize.js";
 import { SlackSocketTransport } from "./slack-socket-transport.js";
-import type { SlackSocketTransportOptions } from "./slack-socket-transport.js";
-import type { SlackSocketEvent, SlackTransport } from "./types.js";
+import type { SlackUserDirectory } from "./slack-user-directory.js";
+import { SlackWebTransport } from "./slack-web-transport.js";
+import type {
+  SlackPersona,
+  SlackSentMessage,
+  SlackSocketEvent,
+  SlackTransport,
+  SlackUploadFile,
+} from "./types.js";
 
 const MAX_MESSAGE_LENGTH = 4_000;
 
@@ -23,29 +32,70 @@ export type SlackChannelErrorContext = Readonly<{
   event?: SlackSocketEvent | undefined;
 }>;
 
+export type SlackMessageRef = SentChannelMessage;
+
+export type SlackFileMessage = Readonly<{
+  text: string;
+  files: readonly SlackUploadFile[];
+  replyToMessageId?: string | undefined;
+}>;
+
 type SlackChannelCommonOptions = Readonly<{
   onError?:
     | ((error: unknown, context: SlackChannelErrorContext) => void | Promise<void>)
     | undefined;
+  userDirectory?: SlackUserDirectory | undefined;
+  mentionIds?: readonly string[] | undefined;
+  allowedMentionUserIds?: readonly string[] | undefined;
+  threadStatus?: string | undefined;
+}>;
+
+type SlackBotOptions = Readonly<{
+  botToken: string;
+  fetch?: typeof globalThis.fetch | undefined;
+  maximumAttachmentBytes?: number | undefined;
+  timeoutMs?: number | undefined;
+  persona?: SlackPersona | undefined;
 }>;
 
 export type SlackChannelOptions = SlackChannelCommonOptions &
   (
-    | Readonly<{
-        appToken: string;
-        botToken: string;
-        fetch?: typeof globalThis.fetch | undefined;
-        maximumAttachmentBytes?: number | undefined;
-        transport?: never;
-      }>
+    | (SlackBotOptions &
+        Readonly<{
+          appToken?: string | undefined;
+          transport?: never;
+        }>)
     | Readonly<{
         transport: SlackTransport;
         appToken?: never;
         botToken?: never;
         fetch?: never;
         maximumAttachmentBytes?: never;
+        timeoutMs?: never;
+        persona?: never;
       }>
   );
+
+const CAPABILITIES: ChannelCapabilities = {
+  actions: true,
+  outboundAttachments: ["image", "audio", "video", "file"],
+  replies: true,
+  reactions: true,
+  reactionRemovals: true,
+  delete: true,
+  messageEdits: true,
+};
+
+const TYPING_CAPABILITIES: ChannelCapabilities = {
+  actions: true,
+  outboundAttachments: ["image", "audio", "video", "file"],
+  replies: true,
+  typing: true,
+  reactions: true,
+  reactionRemovals: true,
+  delete: true,
+  messageEdits: true,
+};
 
 export function slack(options: SlackChannelOptions): SlackChannel {
   return new SlackChannel(options);
@@ -53,37 +103,44 @@ export function slack(options: SlackChannelOptions): SlackChannel {
 
 export class SlackChannel implements Channel<SlackSocketEvent> {
   readonly platform = "slack";
-  readonly capabilities = {
-    actions: true,
-    outboundAttachments: ["image", "audio", "video", "file"],
-    replies: true,
-    reactions: true,
-    reactionRemovals: true,
-    delete: true,
-    messageEdits: true,
-  } as const;
+  readonly capabilities: ChannelCapabilities;
 
   private readonly transport: SlackTransport;
   private readonly onError: SlackChannelCommonOptions["onError"];
+  private readonly userDirectory: SlackUserDirectory | undefined;
+  private readonly mentionIds: readonly string[];
+  private readonly threadStatus: string | undefined;
   private running = false;
 
   constructor(options: SlackChannelOptions) {
     this.onError = options.onError;
+    this.userDirectory = options.userDirectory;
+    this.mentionIds = options.mentionIds ?? [];
+    this.threadStatus = options.threadStatus;
+    this.capabilities = options.threadStatus === undefined ? CAPABILITIES : TYPING_CAPABILITIES;
 
     if (options.transport !== undefined && options.transport !== null) {
       this.transport = options.transport;
       return;
     }
 
-    const transportOptions: SlackSocketTransportOptions = {
-      appToken: options.appToken,
+    const webOptions = {
       botToken: options.botToken,
       fetch: options.fetch,
       maximumAttachmentBytes: options.maximumAttachmentBytes,
-      onError: (error) => this.reportError(error, { operation: "socket" }),
+      timeoutMs: options.timeoutMs,
+      persona: options.persona,
+      allowedMentionUserIds: options.allowedMentionUserIds,
     };
 
-    this.transport = new SlackSocketTransport(transportOptions);
+    this.transport =
+      options.appToken === undefined
+        ? new SlackWebTransport(webOptions)
+        : new SlackSocketTransport({
+            ...webOptions,
+            appToken: options.appToken,
+            onError: (error) => this.reportError(error, { operation: "socket" }),
+          });
   }
 
   splitMessage(message: ChannelMessage): readonly ChannelMessage[] {
@@ -123,11 +180,12 @@ export class SlackChannel implements Channel<SlackSocketEvent> {
 
     try {
       await this.transport.start(async (source) => {
-        const event = normalizeSlackEvent(source);
+        const normalized = normalizeSlackEvent(source, { mentionIds: this.mentionIds });
 
-        if (event === undefined || ("sender" in event && event.sender.bot)) return;
+        if (normalized === undefined || ("sender" in normalized && normalized.sender.bot)) return;
 
         try {
+          const event = await this.withDisplayName(normalized, source);
           await handler(event);
         } catch (error) {
           await this.reportError(error, { operation: "handle", event: source });
@@ -155,6 +213,86 @@ export class SlackChannel implements Channel<SlackSocketEvent> {
       message,
     );
 
+    return this.sentMessage(address, sent);
+  }
+
+  async sendFiles(address: ChannelAddress, message: SlackFileMessage): Promise<SentChannelMessage> {
+    validateAddress(address);
+
+    const { files, ...content } = message;
+    const channelMessage: ChannelMessage = { text: content.text };
+    const replyTimestamp = validateMessage(
+      content.replyToMessageId === undefined
+        ? channelMessage
+        : { ...channelMessage, replyToMessageId: content.replyToMessageId },
+    );
+    const sent = await this.transport.sendFiles(
+      address.conversationId,
+      replyTimestamp ?? address.threadId,
+      channelMessage,
+      files,
+    );
+
+    return this.sentMessage(address, sent);
+  }
+
+  async setThreadStatus(address: ChannelAddress, status: string): Promise<void> {
+    validateAddress(address);
+
+    if (address.threadId === undefined) {
+      throw new TypeError("Slack thread status requires a thread ID");
+    }
+
+    if (typeof status !== "string") throw new TypeError("Slack thread status must be a string");
+
+    await this.transport.setThreadStatus(address.conversationId, address.threadId, status);
+  }
+
+  async showTyping(address: ChannelAddress): Promise<void> {
+    if (this.threadStatus === undefined || address.threadId === undefined) return;
+
+    await this.setThreadStatus(address, this.threadStatus);
+  }
+
+  async edit(sent: SlackMessageRef, message: ChannelMessage): Promise<void> {
+    const { timestamp } = validateSentMessage(sent);
+    validateMessage(message);
+
+    if (message.attachments !== undefined || message.replyToMessageId !== undefined) {
+      throw new TypeError("Slack message attachments and replies cannot be edited");
+    }
+
+    await this.transport.edit(sent.address.conversationId, timestamp, message);
+  }
+
+  async delete(sent: SlackMessageRef): Promise<void> {
+    const { timestamp, fileIds } = validateSentMessage(sent);
+
+    if (fileIds.length === 0) await this.transport.delete(sent.address.conversationId, timestamp);
+    else await this.transport.delete(sent.address.conversationId, timestamp, fileIds);
+  }
+
+  async react(sent: SlackMessageRef, reaction: string): Promise<void> {
+    const { timestamp } = validateSentMessage(sent);
+
+    if (typeof reaction !== "string" || reaction.length === 0) {
+      throw new TypeError("Slack reaction must not be empty");
+    }
+
+    await this.transport.react(sent.address.conversationId, timestamp, reaction);
+  }
+
+  async unreact(sent: SlackMessageRef, reaction: string): Promise<void> {
+    const { timestamp } = validateSentMessage(sent);
+
+    if (typeof reaction !== "string" || reaction.length === 0) {
+      throw new TypeError("Slack reaction must not be empty");
+    }
+
+    await this.transport.removeReaction(sent.address.conversationId, timestamp, reaction);
+  }
+
+  private sentMessage(address: ChannelAddress, sent: SlackSentMessage): SentChannelMessage {
     const sentAddress: {
       platform: string;
       accountId?: string;
@@ -176,42 +314,28 @@ export class SlackChannel implements Channel<SlackSocketEvent> {
     };
   }
 
-  async edit(sent: SentChannelMessage, message: ChannelMessage): Promise<void> {
-    const { timestamp } = validateSentMessage(sent);
-    validateMessage(message);
-
-    if (message.attachments !== undefined || message.replyToMessageId !== undefined) {
-      throw new TypeError("Slack message attachments and replies cannot be edited");
+  private async withDisplayName(
+    event: ChannelEvent<SlackSocketEvent>,
+    source: SlackSocketEvent,
+  ): Promise<ChannelEvent<SlackSocketEvent>> {
+    if (
+      this.userDirectory === undefined ||
+      !("sender" in event) ||
+      event.sender.displayName !== undefined
+    ) {
+      return event;
     }
 
-    await this.transport.edit(sent.address.conversationId, timestamp, message);
-  }
+    try {
+      const displayName = await this.userDirectory.displayName(event.sender.id);
 
-  async delete(sent: SentChannelMessage): Promise<void> {
-    const { timestamp, fileIds } = validateSentMessage(sent);
+      if (displayName === undefined) return event;
 
-    if (fileIds.length === 0) await this.transport.delete(sent.address.conversationId, timestamp);
-    else await this.transport.delete(sent.address.conversationId, timestamp, fileIds);
-  }
-
-  async react(sent: SentChannelMessage, reaction: string): Promise<void> {
-    const { timestamp } = validateSentMessage(sent);
-
-    if (typeof reaction !== "string" || reaction.length === 0) {
-      throw new TypeError("Slack reaction must not be empty");
+      return { ...event, sender: { ...event.sender, displayName } };
+    } catch (error) {
+      await this.reportError(error, { operation: "handle", event: source });
+      return event;
     }
-
-    await this.transport.react(sent.address.conversationId, timestamp, reaction);
-  }
-
-  async unreact(sent: SentChannelMessage, reaction: string): Promise<void> {
-    const { timestamp } = validateSentMessage(sent);
-
-    if (typeof reaction !== "string" || reaction.length === 0) {
-      throw new TypeError("Slack reaction must not be empty");
-    }
-
-    await this.transport.removeReaction(sent.address.conversationId, timestamp, reaction);
   }
 
   private reportError(error: unknown, context: SlackChannelErrorContext): Promise<void> {
@@ -245,8 +369,42 @@ function validateMessage(message: ChannelMessage): string | undefined {
 }
 
 function validateSentMessage(
-  sent: SentChannelMessage,
+  sent: SlackMessageRef,
 ): Readonly<{ timestamp: string; fileIds: readonly string[] }> {
   validateAddress(sent.address);
   return parseSlackMessageId(sent.id);
+}
+
+export function slackMessageRef(
+  event: ChannelEvent<SlackSocketEvent>,
+): SlackMessageRef | undefined {
+  const raw = event.raw;
+  const timestamp = rawMessageTimestamp(raw);
+
+  if (timestamp === undefined) return undefined;
+
+  const address: {
+    platform: string;
+    accountId?: string;
+    conversationId: string;
+    threadId?: string;
+  } = { platform: "slack", conversationId: event.conversation.id };
+
+  if (event.accountId !== undefined) address.accountId = event.accountId;
+
+  if (event.conversation.threadId !== undefined) address.threadId = event.conversation.threadId;
+
+  return { id: timestamp, address };
+}
+
+function rawMessageTimestamp(raw: SlackSocketEvent): string | undefined {
+  switch (raw.type) {
+    case "message":
+    case "app_mention":
+      return raw.timestamp;
+    case "command":
+      return undefined;
+    default:
+      return raw.messageTimestamp;
+  }
 }

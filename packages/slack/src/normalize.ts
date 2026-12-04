@@ -22,8 +22,13 @@ import type {
 
 const SLACK_CHANNEL_TYPES = new Set(["channel", "group", "im", "mpim", "app_home"]);
 
+export type SlackNormalizeOptions = Readonly<{
+  mentionIds?: readonly string[] | undefined;
+}>;
+
 export function normalizeSlackEvent(
   event: SlackSocketEvent,
+  options: SlackNormalizeOptions = {},
 ): ChannelEvent<SlackSocketEvent> | undefined {
   if (event.type === "action") return normalizeSlackAction(event);
 
@@ -35,7 +40,7 @@ export function normalizeSlackEvent(
 
   if (event.type === "reaction") return normalizeSlackReaction(event);
 
-  return normalizeSlackMessage(event);
+  return normalizeSlackMessage(event, options);
 }
 
 export function normalizeSlackCommand(
@@ -62,6 +67,7 @@ export function normalizeSlackCommand(
 
 export function normalizeSlackMessage(
   message: SlackSocketMessage,
+  options: SlackNormalizeOptions = {},
 ): ChannelMessageEvent<SlackSocketMessage> | undefined {
   if (!validSlackMessage(message) || (message.text.length === 0 && message.files.length === 0)) {
     return undefined;
@@ -81,7 +87,7 @@ export function normalizeSlackMessage(
     text: message.text,
     attachments: message.files.map(normalizedFile),
     mentionedBot:
-      message.type === "app_mention" || message.text.includes(`<@${message.botUserId}>`),
+      message.type === "app_mention" || mentionsAny(message.text, mentionIds(message, options)),
     raw: message,
   };
 
@@ -228,6 +234,20 @@ function normalizedFile(file: SlackSocketMessage["files"][number]) {
   if (file.size !== undefined) attachment.size = file.size;
 
   return attachment;
+}
+
+function mentionIds(message: SlackSocketMessage, options: SlackNormalizeOptions): string[] {
+  const ids = [message.botUserId];
+
+  if (options.mentionIds !== undefined) ids.push(...options.mentionIds);
+
+  if (message.botId !== undefined) ids.push(message.botId);
+
+  return ids;
+}
+
+function mentionsAny(text: string, ids: readonly string[]): boolean {
+  return ids.some((id) => text.includes(`<@${id}>`) || text.includes(`<@${id}|`));
 }
 
 function conversation(

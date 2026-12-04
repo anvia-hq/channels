@@ -74,6 +74,8 @@ export function parseSlackSocketEvent(
     botUserId: identity.botUserId,
   };
 
+  if (identity.botId !== undefined) message.botId = identity.botId;
+
   if (threadTimestamp !== undefined) message.threadTimestamp = threadTimestamp;
 
   if (senderDisplayName !== undefined) message.senderDisplayName = senderDisplayName;
