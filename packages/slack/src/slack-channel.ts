@@ -24,7 +24,9 @@ export type SlackChannelErrorContext = Readonly<{
 }>;
 
 type SlackChannelCommonOptions = Readonly<{
-  onError?: ((error: unknown, context: SlackChannelErrorContext) => void | Promise<void>) | undefined;
+  onError?:
+    | ((error: unknown, context: SlackChannelErrorContext) => void | Promise<void>)
+    | undefined;
 }>;
 
 export type SlackChannelOptions = SlackChannelCommonOptions &

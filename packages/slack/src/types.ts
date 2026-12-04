@@ -20,7 +20,7 @@ export type SlackSocketMessage = Readonly<{
   type: "message" | "app_mention";
   teamId: string;
   channelId: string;
-  channelType: SlackChannelType;
+  channelType?: SlackChannelType | undefined;
   timestamp: string;
   threadTimestamp?: string | undefined;
   senderId: string;
@@ -36,7 +36,7 @@ export type SlackSocketAction = Readonly<{
   eventId: string;
   teamId: string;
   channelId: string;
-  channelType: SlackChannelType;
+  channelType?: SlackChannelType | undefined;
   messageTimestamp: string;
   threadTimestamp?: string | undefined;
   senderId: string;
@@ -51,7 +51,7 @@ export type SlackSocketMessageEdited = Readonly<{
   eventId: string;
   teamId: string;
   channelId: string;
-  channelType: SlackChannelType;
+  channelType?: SlackChannelType | undefined;
   messageTimestamp: string;
   threadTimestamp?: string | undefined;
   senderId: string;
@@ -67,7 +67,7 @@ export type SlackSocketMessageDeleted = Readonly<{
   eventId: string;
   teamId: string;
   channelId: string;
-  channelType: SlackChannelType;
+  channelType?: SlackChannelType | undefined;
   messageTimestamp: string;
   threadTimestamp?: string | undefined;
   botUserId: string;
@@ -78,7 +78,7 @@ export type SlackSocketReaction = Readonly<{
   eventId: string;
   teamId: string;
   channelId: string;
-  channelType: SlackChannelType;
+  channelType?: SlackChannelType | undefined;
   messageTimestamp: string;
   threadTimestamp?: string | undefined;
   senderId: string;
@@ -93,7 +93,7 @@ export type SlackSocketCommand = Readonly<{
   eventId: string;
   teamId: string;
   channelId: string;
-  channelType: SlackChannelType;
+  channelType?: SlackChannelType | undefined;
   senderId: string;
   senderDisplayName?: string | undefined;
 

@@ -55,7 +55,7 @@ export function parseSlackSocketEvent(
   if (senderId === undefined) return undefined;
 
   const teamId = isSlackId(body.team_id) ? body.team_id : identity.teamId;
-  const channelType = slackChannelType(event.channel_type, event.channel);
+  const channelType = slackChannelType(event.channel_type);
   const threadTimestamp = isSlackTimestamp(event.thread_ts) ? event.thread_ts : undefined;
   const senderDisplayName = displayName(event.user_profile);
 
@@ -109,7 +109,6 @@ function parseLifecycleEvent(
       eventId: body.event_id as string,
       teamId,
       channelId: item.channel,
-      channelType: slackChannelType(undefined, item.channel),
       messageTimestamp: item.ts,
       senderId: event.user,
       reaction: event.reaction,
@@ -133,7 +132,7 @@ function parseLifecycleEvent(
       eventId: body.event_id as string,
       teamId,
       channelId: event.channel,
-      channelType: slackChannelType(event.channel_type, event.channel),
+      channelType: slackChannelType(event.channel_type),
       messageTimestamp: event.deleted_ts,
       botUserId: identity.botUserId,
     };
@@ -170,7 +169,7 @@ function parseLifecycleEvent(
     eventId: body.event_id as string,
     teamId,
     channelId: event.channel,
-    channelType: slackChannelType(event.channel_type, event.channel),
+    channelType: slackChannelType(event.channel_type),
     messageTimestamp: message.ts,
     senderId,
     senderBot:
@@ -213,7 +212,6 @@ export function parseSlackSocketCommand(
     eventId: body.trigger_id,
     teamId: body.team_id,
     channelId: body.channel_id,
-    channelType: slackChannelType(undefined, body.channel_id),
     senderId: body.user_id,
     name,
     text: typeof body.text === "string" ? body.text.trim() : "",
@@ -264,7 +262,7 @@ export function parseSlackSocketInteraction(
     eventId,
     teamId: team.id,
     channelId: channel.id,
-    channelType: slackChannelType(channel.type, channel.id),
+    channelType: slackChannelType(channel.type),
     messageTimestamp: message.ts,
     senderId: user.id,
     actionId: actions[0].value,
@@ -321,7 +319,7 @@ function supportedSubtype(type: "message" | "app_mention", subtype: unknown): bo
   return type === "message" && (subtype === "thread_broadcast" || subtype === "file_share");
 }
 
-function slackChannelType(value: unknown, channelId: string): SlackChannelType {
+function slackChannelType(value: unknown): SlackChannelType | undefined {
   switch (value) {
     case "channel":
     case "group":
@@ -331,11 +329,7 @@ function slackChannelType(value: unknown, channelId: string): SlackChannelType {
       return value;
   }
 
-  if (channelId.startsWith("D")) return "im";
-
-  if (channelId.startsWith("G")) return "group";
-
-  return "channel";
+  return undefined;
 }
 
 function displayName(value: unknown): string | undefined {
