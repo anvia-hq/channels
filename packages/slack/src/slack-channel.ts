@@ -46,7 +46,6 @@ type SlackChannelCommonOptions = Readonly<{
     | undefined;
   userDirectory?: SlackUserDirectory | undefined;
   mentionIds?: readonly string[] | undefined;
-  allowedMentionUserIds?: readonly string[] | undefined;
   threadStatus?: string | undefined;
 }>;
 
@@ -56,6 +55,7 @@ type SlackBotOptions = Readonly<{
   maximumAttachmentBytes?: number | undefined;
   timeoutMs?: number | undefined;
   persona?: SlackPersona | undefined;
+  allowedMentionUserIds?: readonly string[] | undefined;
 }>;
 
 export type SlackChannelOptions = SlackChannelCommonOptions &
@@ -73,6 +73,7 @@ export type SlackChannelOptions = SlackChannelCommonOptions &
         maximumAttachmentBytes?: never;
         timeoutMs?: never;
         persona?: never;
+        allowedMentionUserIds?: never;
       }>
   );
 
@@ -220,11 +221,15 @@ export class SlackChannel implements Channel<SlackSocketEvent> {
     validateAddress(address);
 
     const { files, ...content } = message;
+    validateUploadFiles(files);
     const channelMessage: ChannelMessage = { text: content.text };
+    const checked: ChannelMessage = {
+      text: content.text.length === 0 ? "\u200b" : content.text,
+    };
     const replyTimestamp = validateMessage(
       content.replyToMessageId === undefined
-        ? channelMessage
-        : { ...channelMessage, replyToMessageId: content.replyToMessageId },
+        ? checked
+        : { ...checked, replyToMessageId: content.replyToMessageId },
     );
     const sent = await this.transport.sendFiles(
       address.conversationId,
@@ -406,5 +411,21 @@ function rawMessageTimestamp(raw: SlackSocketEvent): string | undefined {
       return undefined;
     default:
       return raw.messageTimestamp;
+  }
+}
+
+function validateUploadFiles(files: readonly SlackUploadFile[]): void {
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new TypeError("Slack file message requires at least one file");
+  }
+
+  for (const file of files) {
+    if (typeof file.filename !== "string" || file.filename.length === 0) {
+      throw new TypeError("Slack file name must not be empty");
+    }
+
+    if (!(file.bytes instanceof Uint8Array)) {
+      throw new TypeError("Slack file bytes must be a Uint8Array");
+    }
   }
 }

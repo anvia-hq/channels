@@ -13,6 +13,9 @@ describe("sanitizeSlackMentions", () => {
       "&lt;!channel&gt; &lt;!here&gt; &lt;#C1&gt; <@U1> <@U2|ann> &lt;@U3&gt;",
     );
     expect(sanitizeSlackMentions("<@U1>")).toBe("&lt;@U1&gt;");
+    expect(sanitizeSlackMentions("<@U1|<!channel>>", { allowedMentionUserIds: ["U1"] })).toBe(
+      "&lt;@U1|<!channel&gt;>",
+    );
   });
 });
 

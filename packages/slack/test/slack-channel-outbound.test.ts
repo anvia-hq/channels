@@ -79,6 +79,22 @@ describe("file messages", () => {
   });
 });
 
+describe("file-only messages", () => {
+  it("accepts empty text and rejects malformed files", async () => {
+    const fake = fakeTransport();
+    const channel = slack({ transport: fake.transport });
+    const file = { filename: "a.txt", bytes: new Uint8Array([1]) };
+
+    await channel.sendFiles(address, { text: "", files: [file] });
+
+    expect(fake.sendFiles).toHaveBeenCalledOnce();
+    await expect(channel.sendFiles(address, { text: "", files: [] })).rejects.toThrow(TypeError);
+    await expect(
+      channel.sendFiles(address, { text: "", files: [{ filename: "", bytes: file.bytes }] }),
+    ).rejects.toThrow(TypeError);
+  });
+});
+
 describe("thread status", () => {
   it("does not advertise typing unless a thread status is configured", () => {
     expect(slack({ transport: fakeTransport().transport }).capabilities.typing).toBeUndefined();

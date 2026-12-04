@@ -268,7 +268,7 @@ export function sanitizeSlackMentions(
   const allowed = new Set(options.allowedMentionUserIds ?? []);
 
   return text.replace(/<([@#!])([^>\n]+)>/g, (match, sigil: string, body: string) => {
-    if (sigil === "@" && allowed.has(body.split("|")[0] ?? "")) return match;
+    if (sigil === "@" && !body.includes("<") && allowed.has(body.split("|")[0] ?? "")) return match;
 
     return `&lt;${sigil}${body}&gt;`;
   });
