@@ -36,6 +36,31 @@ function event(id = "incoming", conversationId = "chat"): ReturnType<typeof mess
 }
 
 describe("channel tools", () => {
+  it("resolves platform message references without trusting their destination", async () => {
+    const channel = new FakeChannel(100, true, true);
+    const timestamp = "1700000000.000001";
+    const tools = createChannelTools({
+      channel,
+      incomingMessageRef: () => ({
+        id: timestamp,
+        address: { platform: "test", conversationId: "untrusted" },
+      }),
+    });
+    const service = await serveChannelAgent({
+      channel,
+      deliveryMode: "tools",
+      agent: executor(async () => {
+        await tool(tools, "channel_react").call({ reaction: "eyes" });
+        return agentResponse("internal");
+      }),
+    });
+    await channel.emit(event("Ev123"));
+    await service.stop();
+    expect(channel.reacted[0]?.sent).toEqual({
+      id: timestamp,
+      address: { platform: "test", accountId: "42", conversationId: "chat", threadId: "thread" },
+    });
+  });
   it("delivers explicit messages through a real agent tool loop without publishing final text", async () => {
     const channel = new FakeChannel(5);
     const tools = createChannelTools({ channel });
