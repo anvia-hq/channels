@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { createChannelAgent } from "@anvia/channel-agent";
+import { createChannelAgent, createChannelTools } from "@anvia/channel-agent";
 import { SqliteMemoryClient } from "@anvia/memory-sqlite";
 import { createAgent } from "./agents.js";
 import { createSlackChannel } from "./channels.js";
@@ -17,13 +17,11 @@ export async function createApplication(config: SlackAgentConfig): Promise<Slack
     const memoryStore = memoryClient.memoryStore();
     await memoryStore.ensure();
 
+    const channel = createSlackChannel(config);
     const channelAgent = createChannelAgent({
-      channel: createSlackChannel(config),
-      agent: createAgent(createModel(config), memoryStore),
-      streaming: {
-        placeholder: "Thinking…",
-        editIntervalMs: 750,
-      },
+      channel,
+      agent: createAgent(createModel(config), memoryStore, createChannelTools({ channel })),
+      deliveryMode: "tools",
       onError(error, context) {
         process.stderr.write(`[channel-agent:${context.stage}] ${String(error)}\n`);
       },

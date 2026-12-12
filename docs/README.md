@@ -29,6 +29,7 @@ platform setup through delivery and shutdown.
 | Create a Telegram adapter                            | `telegram()`                                                   | `@anvia/telegram`      |
 | Connect an adapter to an existing Anvia agent        | `createChannelAgent()`                                         | `@anvia/channel-agent` |
 | Create and immediately start that bridge             | `serveChannelAgent()`                                          | `@anvia/channel-agent` |
+| Let the agent send explicit tool-driven replies      | `createChannelTools()`, `deliveryMode: "tools"`                | `@anvia/channel-agent` |
 | React to incoming messages (for example 👀)          | `createChannelAgent({ acknowledge })`                          | `@anvia/channel-agent` |
 | Handle platform slash commands                       | `createChannelAgent({ commands: true })`                       | `@anvia/channel-agent` |
 | Preserve incoming attachments in a custom prompt     | `channelMessagePrompt()`                                       | `@anvia/channel-agent` |

@@ -133,6 +133,10 @@ export type ChannelAgentInteractionOptions<RawEvent = unknown> = Readonly<{
 export type ChannelAgentOptions<RawEvent = unknown, Output = string> = Readonly<{
   channel: Channel<RawEvent>;
   agent: ChannelAgentExecutor<Output>;
+  deliveryMode?: "response" | "tools";
+  onOutcome?: (
+    request: Readonly<{ outcome: AgentOutcome<Output>; event: ChannelEvent<RawEvent> }>,
+  ) => void | Promise<void>;
   shouldHandle?: (event: ChannelMessageEvent<RawEvent>) => boolean | Promise<boolean>;
   createPrompt?: (
     request: Readonly<{
