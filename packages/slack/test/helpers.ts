@@ -17,6 +17,8 @@ export type FakeSlackTransport = Readonly<{
   react: ReturnType<typeof vi.fn<SlackTransport["react"]>>;
   removeReaction: ReturnType<typeof vi.fn<SlackTransport["removeReaction"]>>;
   loadAttachment: ReturnType<typeof vi.fn<SlackTransport["loadAttachment"]>>;
+  sendFiles: ReturnType<typeof vi.fn<SlackTransport["sendFiles"]>>;
+  setThreadStatus: ReturnType<typeof vi.fn<SlackTransport["setThreadStatus"]>>;
   emit(event: SlackSocketEvent): Promise<void>;
 }>;
 
@@ -45,6 +47,14 @@ export function fakeTransport(): FakeSlackTransport {
     data: "ZmFrZQ==",
   }));
 
+  const sendFiles = vi.fn<SlackTransport["sendFiles"]>(async (channelId, threadTimestamp) => ({
+    channelId,
+    timestamp: "1700000001.000002",
+    fileIds: ["F1"],
+    threadTimestamp,
+  }));
+  const setThreadStatus = vi.fn<SlackTransport["setThreadStatus"]>(async () => undefined);
+
   return {
     transport: {
       start,
@@ -55,6 +65,8 @@ export function fakeTransport(): FakeSlackTransport {
       react,
       removeReaction,
       loadAttachment,
+      sendFiles,
+      setThreadStatus,
     },
     start,
     stop,
@@ -64,6 +76,8 @@ export function fakeTransport(): FakeSlackTransport {
     react,
     removeReaction,
     loadAttachment,
+    sendFiles,
+    setThreadStatus,
     async emit(message) {
       if (handler === undefined) throw new Error("Fake Slack transport is not running");
 

@@ -84,8 +84,8 @@ Outbound attachments are staged before one `files.completeUploadExternal` call p
 files and accompanying text or actions. This requires `files:write` and `files:read` (to resolve the
 sent message timestamp). Replies use Slack thread timestamps.
 Reactions and message deletion use the Web API, while Socket Mode normalizes message changes,
-deletions, and reaction events. Slack does not expose a general bot typing-indicator API, so the
-adapter does not advertise that capability.
+deletions, and reaction events. Typing is advertised only when `threadStatus` is configured
+(`assistant.threads.setStatus`).
 `sendChannelMessage` splits long text into ordered messages at Slack's boundary; `channel.send`
 validates one platform-sized logical delivery and rejects oversized text. Failed file sends clean
 up known uploads. Share lookup retries with bounded backoff and checks every uploaded file.

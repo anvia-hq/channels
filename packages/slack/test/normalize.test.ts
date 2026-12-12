@@ -159,3 +159,24 @@ describe("normalizeSlackCommand", () => {
     expect(normalizeSlackEvent({ ...base, senderId: "123" })).toBeUndefined();
   });
 });
+
+describe("events without a Slack channel type", () => {
+  it("infers the conversation kind from the channel ID without inventing a raw channel type", () => {
+    const reaction = (channelId: string) =>
+      normalizeSlackEvent({
+        type: "reaction",
+        eventId: "Ev9",
+        teamId: "T1",
+        channelId,
+        messageTimestamp: "1700000000.000001",
+        senderId: "U1",
+        reaction: "eyes",
+        removed: false,
+        botUserId: "U2",
+      });
+
+    expect(reaction("D1")).toMatchObject({ conversation: { id: "D1", kind: "direct" } });
+    expect(reaction("C1")).toMatchObject({ conversation: { id: "C1", kind: "channel" } });
+    expect(reaction("C1")?.raw).not.toHaveProperty("channelType", "channel");
+  });
+});

@@ -22,8 +22,13 @@ import type {
 
 const SLACK_CHANNEL_TYPES = new Set(["channel", "group", "im", "mpim", "app_home"]);
 
+export type SlackNormalizeOptions = Readonly<{
+  mentionIds?: readonly string[] | undefined;
+}>;
+
 export function normalizeSlackEvent(
   event: SlackSocketEvent,
+  options: SlackNormalizeOptions = {},
 ): ChannelEvent<SlackSocketEvent> | undefined {
   if (event.type === "action") return normalizeSlackAction(event);
 
@@ -35,7 +40,7 @@ export function normalizeSlackEvent(
 
   if (event.type === "reaction") return normalizeSlackReaction(event);
 
-  return normalizeSlackMessage(event);
+  return normalizeSlackMessage(event, options);
 }
 
 export function normalizeSlackCommand(
@@ -48,7 +53,11 @@ export function normalizeSlackCommand(
     id: command.eventId,
     platform: "slack",
     accountId: command.teamId,
-    conversation: conversation(command.channelId, conversationKind(command.channelType), undefined),
+    conversation: conversation(
+      command.channelId,
+      conversationKind(command.channelType, command.channelId),
+      undefined,
+    ),
     sender: sender(command.senderId, false, command.senderDisplayName),
     name: command.name,
     text: command.text,
@@ -58,6 +67,7 @@ export function normalizeSlackCommand(
 
 export function normalizeSlackMessage(
   message: SlackSocketMessage,
+  options: SlackNormalizeOptions = {},
 ): ChannelMessageEvent<SlackSocketMessage> | undefined {
   if (!validSlackMessage(message) || (message.text.length === 0 && message.files.length === 0)) {
     return undefined;
@@ -70,14 +80,14 @@ export function normalizeSlackMessage(
     accountId: message.teamId,
     conversation: conversation(
       message.channelId,
-      conversationKind(message.channelType),
+      conversationKind(message.channelType, message.channelId),
       message.threadTimestamp,
     ),
     sender: sender(message.senderId, message.senderBot, message.senderDisplayName),
     text: message.text,
     attachments: message.files.map(normalizedFile),
     mentionedBot:
-      message.type === "app_mention" || message.text.includes(`<@${message.botUserId}>`),
+      message.type === "app_mention" || mentionsAny(message.text, mentionIds(message, options)),
     raw: message,
   };
 
@@ -100,7 +110,7 @@ export function normalizeSlackAction(
     accountId: action.teamId,
     conversation: conversation(
       action.channelId,
-      conversationKind(action.channelType),
+      conversationKind(action.channelType, action.channelId),
       action.threadTimestamp,
     ),
     sender: sender(action.senderId, false, action.senderDisplayName),
@@ -190,7 +200,7 @@ function validLifecycleBase(
     event.eventId.length > 0 &&
     isSlackId(event.teamId) &&
     isSlackId(event.channelId) &&
-    SLACK_CHANNEL_TYPES.has(event.channelType) &&
+    validChannelType(event.channelType) &&
     isSlackTimestamp(event.messageTimestamp) &&
     (event.threadTimestamp === undefined || isSlackTimestamp(event.threadTimestamp)) &&
     isSlackId(event.botUserId)
@@ -200,7 +210,11 @@ function validLifecycleBase(
 function eventConversation(
   event: SlackSocketMessageEdited | SlackSocketMessageDeleted | SlackSocketReaction,
 ): ChannelConversation {
-  return conversation(event.channelId, conversationKind(event.channelType), event.threadTimestamp);
+  return conversation(
+    event.channelId,
+    conversationKind(event.channelType, event.channelId),
+    event.threadTimestamp,
+  );
 }
 
 function normalizedFile(file: SlackSocketMessage["files"][number]) {
@@ -220,6 +234,20 @@ function normalizedFile(file: SlackSocketMessage["files"][number]) {
   if (file.size !== undefined) attachment.size = file.size;
 
   return attachment;
+}
+
+function mentionIds(message: SlackSocketMessage, options: SlackNormalizeOptions): string[] {
+  const ids = [message.botUserId];
+
+  if (options.mentionIds !== undefined) ids.push(...options.mentionIds);
+
+  if (message.botId !== undefined) ids.push(message.botId);
+
+  return ids;
+}
+
+function mentionsAny(text: string, ids: readonly string[]): boolean {
+  return ids.some((id) => text.includes(`<@${id}>`) || text.includes(`<@${id}|`));
 }
 
 function conversation(
@@ -245,7 +273,7 @@ function validSlackCommand(command: SlackSocketCommand): boolean {
     command.eventId.length > 0 &&
     isSlackId(command.teamId) &&
     isSlackId(command.channelId) &&
-    SLACK_CHANNEL_TYPES.has(command.channelType) &&
+    validChannelType(command.channelType) &&
     isSlackId(command.senderId) &&
     (command.senderDisplayName === undefined || typeof command.senderDisplayName === "string") &&
     typeof command.name === "string" &&
@@ -262,7 +290,7 @@ function validSlackAction(action: SlackSocketAction): boolean {
     action.eventId.length > 0 &&
     isSlackId(action.teamId) &&
     isSlackId(action.channelId) &&
-    SLACK_CHANNEL_TYPES.has(action.channelType) &&
+    validChannelType(action.channelType) &&
     isSlackTimestamp(action.messageTimestamp) &&
     (action.threadTimestamp === undefined || isSlackTimestamp(action.threadTimestamp)) &&
     isSlackId(action.senderId) &&
@@ -273,12 +301,21 @@ function validSlackAction(action: SlackSocketAction): boolean {
   );
 }
 
-function conversationKind(channelType: SlackSocketMessage["channelType"]): ChannelConversationKind {
+function conversationKind(
+  channelType: SlackSocketMessage["channelType"],
+  channelId: string,
+): ChannelConversationKind {
+  if (channelType === undefined) return channelId.startsWith("D") ? "direct" : "channel";
+
   if (channelType === "im" || channelType === "app_home") return "direct";
 
   if (channelType === "mpim") return "group";
 
   return "channel";
+}
+
+function validChannelType(channelType: SlackSocketMessage["channelType"]): boolean {
+  return channelType === undefined || SLACK_CHANNEL_TYPES.has(channelType);
 }
 
 function validSlackMessage(message: SlackSocketMessage): boolean {

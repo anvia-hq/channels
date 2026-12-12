@@ -52,7 +52,7 @@ describe("parseSlackSocketEvent", () => {
       ),
     ).toMatchObject({
       type: "app_mention",
-      channelType: "channel",
+      channelType: undefined,
       threadTimestamp: "1700000000.000001",
       senderDisplayName: "Indra",
       senderBot: false,

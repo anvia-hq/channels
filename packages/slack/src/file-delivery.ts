@@ -1,6 +1,6 @@
 import type { WebClient } from "@slack/web-api";
 import { isSlackDownloadUrl, isSlackId, isSlackTimestamp } from "./identifiers.js";
-import type { SlackSentMessage } from "./types.js";
+import type { SlackSentMessage, SlackUploadFile } from "./types.js";
 
 export class SlackFileDeliveryError extends AggregateError {
   readonly retryCleanup: () => Promise<void>;
@@ -18,7 +18,7 @@ export async function postSlackFiles(
   channelId: string,
   threadTimestamp: string | undefined,
   body: Readonly<Record<string, unknown>>,
-  files: readonly Readonly<{ file: Buffer; filename: string }>[],
+  files: readonly SlackUploadFile[],
 ): Promise<SlackSentMessage> {
   const uploaded: { id: string; title: string }[] = [];
   let completionAttempted = false;
@@ -56,7 +56,7 @@ export async function postSlackFiles(
     for (const file of files) {
       const ticket = await client.files.getUploadURLExternal({
         filename: file.filename,
-        length: file.file.byteLength,
+        length: file.bytes.byteLength,
       });
 
       if (ticket.ok !== true || !isSlackId(ticket.file_id) || !ticket.file_id.startsWith("F")) {
@@ -73,7 +73,7 @@ export async function postSlackFiles(
       try {
         response = await fetchImplementation(ticket.upload_url, {
           method: "POST",
-          body: new Uint8Array(file.file),
+          body: file.bytes as Uint8Array<ArrayBuffer>,
           redirect: "error",
         });
       } catch {
