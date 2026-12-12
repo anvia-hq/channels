@@ -15,6 +15,8 @@ export {
   renderChannelAgentInteraction,
 } from "./interactions.js";
 export { channelMessagePrompt } from "./prompts.js";
+export { createChannelTools } from "./tools.js";
+export type { ChannelToolsOptions } from "./tools.js";
 export { SqliteChannelAgentInteractionStore } from "./sqlite-interaction-store.js";
 export type {
   ChannelAgentAcknowledgementOptions,

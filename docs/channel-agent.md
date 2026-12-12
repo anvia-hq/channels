@@ -68,6 +68,69 @@ const service = await serveChannelAgent({ channel, agent });
 
 Both return `ChannelAgentService`; both must be stopped.
 
+## Tool-driven delivery
+
+Use `deliveryMode: "tools"` when the agent should decide when to communicate, send multiple
+messages, or remain silent. The default `"response"` mode remains unchanged.
+
+```ts
+import { Agent } from "@anvia/core";
+import { createChannelAgent, createChannelTools } from "@anvia/channel-agent";
+
+const tools = createChannelTools({ channel });
+const agent = new Agent({
+  id: "channel-assistant",
+  model,
+  tools,
+  instructions: "Use channel_send for all user-facing replies. Final assistant text is internal.",
+});
+const service = createChannelAgent({
+  channel,
+  agent,
+  deliveryMode: "tools",
+  onOutcome({ outcome }) {
+    recordOutcome(outcome);
+  },
+});
+await service.start();
+```
+
+Tools bind to the active service run using asynchronous execution context; register them on the
+same agent used by the service. They do not accept destination IDs. Calls outside an active run,
+through another adapter instance, after cancellation, or after a timeout are rejected. Custom
+executors must invoke tools within the service call's asynchronous context.
+
+| Tool             | Arguments                  | Availability                     |
+| ---------------- | -------------------------- | -------------------------------- |
+| `channel_send`   | `{ text }`                 | Always                           |
+| `channel_edit`   | `{ messageId, text }`      | Explicit message-edit capability |
+| `channel_react`  | `{ reaction, messageId? }` | Explicit reaction capability     |
+| `channel_delete` | `{ messageId }`            | Explicit delete capability       |
+
+Send returns `{ messages: [{ id }] }`, including each split part. Other operations return `{ id }`.
+Edit and delete accept only tool-owned message IDs from this run or its persisted continuation;
+edits must fit one platform message. React defaults to the incoming message and otherwise accepts
+only the incoming message or tool-owned messages. This initial tool API is text-only. Use the
+portable channel API separately for application-authorized proactive destinations or attachments.
+
+Tool mode never streams model text, creates reply placeholders, renders final outcomes, sends
+empty-response fallbacks, or sends automatic error messages. Errors still reach `onError` and
+outcomes reach `onOutcome`. Opt-in acknowledgement reactions remain available. Approval/question
+messages and interaction notices are still service-managed, including durable resumption with
+`SqliteChannelAgentInteractionStore`.
+
+When the execution runtime supplies `ToolCallContext.operationId`, one tool catalog deduplicates
+identical operations by destination and tool name. Different arguments for the same identity are
+rejected. Partial sends retain their failure evidence and are not blindly retried. The cache is
+process-local, bounded to 1,000 identities, and rejects new identities when full; recreate the
+catalog during application lifecycle rotation. This is not durable exactly-once delivery across
+restarts, and calls without an operation ID are not deduplicated. In-flight platform requests
+cannot be undone by cancellation; subsequent split parts are blocked. When a resumed run finishes
+or times out, the service closes tool admission and drains already-started mutations before
+persisting ownership or releasing the conversation queue. This can extend handling and graceful
+shutdown beyond `runTimeoutMs`, potentially indefinitely if the transport never settles. Configure
+transport-level request deadlines; abandoning settlement can lose ownership of delivered messages.
+
 ## Acknowledgement reactions
 
 Set `acknowledge` to react to an incoming message the moment the service accepts it, before the
@@ -254,8 +317,9 @@ const service = createChannelAgent({ channel, agent, createSession: channelConve
 
 ## Streaming and rich output
 
-Streaming is enabled automatically when the agent model advertises it. Disable the placeholder to
-buffer and send only the final response:
+In the default response-delivery mode, streaming is enabled automatically when the agent model
+advertises it. Tool-driven delivery disables this output path. Disable the placeholder to buffer
+and send only the final response:
 
 ```ts
 const service = createChannelAgent({

@@ -4,7 +4,12 @@ import type {
   AgentInteractionResponse,
 } from "@anvia/core/agent/interactions";
 import { DEFAULT_PATTERNS, createRedactor } from "@anvia/core/redaction";
-import type { ChannelAction, ChannelActionEvent, ChannelMessageEvent } from "@anvia/channel";
+import type {
+  ChannelAction,
+  ChannelActionEvent,
+  ChannelMessageEvent,
+  SentChannelMessage,
+} from "@anvia/channel";
 import { MAX_CHANNEL_ACTION_LABEL_LENGTH } from "@anvia/channel";
 import { channelConversationKey } from "./defaults.js";
 
@@ -34,6 +39,7 @@ export type PendingChannelAgentInteraction = Readonly<{
   actionToken?: string;
 
   expiresAt?: number;
+  toolMessages?: readonly SentChannelMessage[];
 }>;
 
 export interface ChannelAgentInteractionStore {

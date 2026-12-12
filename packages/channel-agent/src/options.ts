@@ -46,6 +46,8 @@ export function timedOutError(): Error {
 export type ResolvedChannelAgentOptions<RawEvent, Output> = Readonly<{
   channel: ChannelAgentOptions<RawEvent, Output>["channel"];
   agent: ChannelAgentOptions<RawEvent, Output>["agent"];
+  deliveryMode: "response" | "tools";
+  onOutcome: ChannelAgentOptions<RawEvent, Output>["onOutcome"];
   shouldHandle: NonNullable<ChannelAgentOptions<RawEvent, Output>["shouldHandle"]>;
   createPrompt: NonNullable<ChannelAgentOptions<RawEvent, Output>["createPrompt"]>;
   createSession: NonNullable<ChannelAgentOptions<RawEvent, Output>["createSession"]>;
@@ -98,6 +100,12 @@ export type CommandOverrides<RawEvent, Output> = {
 export function resolveOptions<RawEvent, Output>(
   options: ChannelAgentOptions<RawEvent, Output>,
 ): ResolvedChannelAgentOptions<RawEvent, Output> {
+  const deliveryMode = options.deliveryMode ?? "response";
+
+  if (deliveryMode !== "response" && deliveryMode !== "tools") {
+    throw new TypeError("Channel agent delivery mode must be response or tools");
+  }
+
   const editIntervalMs = options.streaming?.editIntervalMs ?? DEFAULT_EDIT_INTERVAL_MS;
 
   if (!Number.isSafeInteger(editIntervalMs) || editIntervalMs < 0) {
@@ -149,6 +157,8 @@ export function resolveOptions<RawEvent, Output>(
   return {
     channel: options.channel,
     agent: options.agent,
+    deliveryMode,
+    onOutcome: options.onOutcome,
     shouldHandle: options.shouldHandle ?? defaultShouldHandleChannelEvent,
     createPrompt:
       options.createPrompt ??
@@ -177,9 +187,11 @@ export function resolveOptions<RawEvent, Output>(
     createSession: options.createSession ?? defaultCreateSession(options.agent),
     renderOutcome: options.renderOutcome ?? defaultRenderOutcome,
     streaming: {
-      enabled: options.streaming?.enabled ?? options.agent.model?.capabilities.streaming ?? true,
+      enabled:
+        deliveryMode === "response" &&
+        (options.streaming?.enabled ?? options.agent.model?.capabilities.streaming ?? true),
       editIntervalMs,
-      placeholder,
+      placeholder: deliveryMode === "tools" ? false : placeholder,
     },
     runTimeoutMs,
     errorMessage,

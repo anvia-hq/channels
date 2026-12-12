@@ -23,6 +23,12 @@ import { runWithTimeout, streamAgentOutcome } from "./execution.js";
 import { channelInteractionActions, channelInteractionKey } from "./interactions.js";
 import type { PendingChannelAgentInteraction } from "./interactions.js";
 import { KeyedQueue } from "./keyed-queue.js";
+import {
+  channelToolMessages,
+  setChannelToolSignal,
+  settleChannelTools,
+  withChannelToolScope,
+} from "./tools.js";
 import { commandAsMessage, eventAddress, resolveOptions, responseMessage } from "./options.js";
 import type { CommandOverrides, ResolvedChannelAgentOptions } from "./options.js";
 import type {
@@ -180,7 +186,17 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
     await this.resumeInteraction(event, pending, response, signal);
   }
 
-  private async process(
+  private process(
+    event: ChannelMessageEvent<RawEvent>,
+    signal: AbortSignal,
+    overrides?: CommandOverrides<RawEvent, Output>,
+  ): Promise<void> {
+    return withChannelToolScope(this.options.channel, event, signal, () =>
+      this.processInScope(event, signal, overrides),
+    );
+  }
+
+  private async processInScope(
     event: ChannelMessageEvent<RawEvent>,
     signal: AbortSignal,
     overrides?: CommandOverrides<RawEvent, Output>,
@@ -254,9 +270,10 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
         outcome = streamed.outcome;
         deliveredText = streamed.deliveredText;
       } else {
-        outcome = await runWithTimeout(signal, this.options.runTimeoutMs, (runSignal) =>
-          this.options.agent.generate({ ...input, abortSignal: runSignal }),
-        );
+        outcome = await runWithTimeout(signal, this.options.runTimeoutMs, (runSignal) => {
+          setChannelToolSignal(runSignal);
+          return this.options.agent.generate({ ...input, abortSignal: runSignal });
+        });
       }
     } catch (error) {
       await this.handleFailure(error, "agent", event, provisional, signal);
@@ -279,9 +296,13 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
     deliveredText?: string,
     overrides?: CommandOverrides<RawEvent, Output>,
   ): Promise<void> {
-    let response: ChannelMessage;
+    if (signal.aborted && this.options.deliveryMode === "tools") return;
+
+    let response: ChannelMessage | undefined;
     let pending: PendingChannelAgentInteraction | undefined;
     try {
+      await this.options.onOutcome?.({ outcome, event });
+
       if (outcome.type === "interaction" && this.options.interactions !== false) {
         if (this.options.agent.resume === undefined) {
           throw new TypeError("Channel agent executor cannot resume interactions");
@@ -290,6 +311,7 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
         pending = {
           continuation: outcome.continuation,
           interaction: outcome.interaction,
+          toolMessages: channelToolMessages(),
         };
 
         if (this.options.channel.capabilities?.actions === true) {
@@ -312,7 +334,7 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
           actions === undefined || rendered.actions !== undefined
             ? rendered
             : { ...rendered, actions };
-      } else {
+      } else if (this.options.deliveryMode === "response") {
         response = responseMessage(
           await (overrides?.renderOutcome ?? this.options.renderOutcome)({ outcome, event }),
           this.options.emptyResponseMessage,
@@ -327,7 +349,9 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
     }
 
     try {
-      await this.deliver(eventAddress(event), event, provisional, response, deliveredText);
+      if (response !== undefined) {
+        await this.deliver(eventAddress(event), event, provisional, response, deliveredText);
+      }
     } catch (error) {
       if (pending !== undefined) await this.rollbackInteraction(event, pending);
 
@@ -480,17 +504,30 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
     }
 
     let outcome: AgentOutcome<Output>;
+    let restored = claimed;
     try {
-      outcome = await runWithTimeout(signal, this.options.runTimeoutMs, (runSignal) =>
-        resume(claimed.continuation, response, { abortSignal: runSignal }),
+      await withChannelToolScope(
+        this.options.channel,
+        event,
+        signal,
+        async () => {
+          try {
+            outcome = await runWithTimeout(signal, this.options.runTimeoutMs, (runSignal) => {
+              setChannelToolSignal(runSignal);
+              return resume(claimed.continuation, response, { abortSignal: runSignal });
+            });
+            await this.completeOutcome(outcome, event, provisional, signal);
+          } finally {
+            await settleChannelTools();
+            restored = { ...claimed, toolMessages: channelToolMessages() };
+          }
+        },
+        claimed.toolMessages,
       );
     } catch (error) {
-      await this.restoreInteraction(key, claimed, event);
+      await this.restoreInteraction(key, restored, event);
       await this.handleFailure(error, "agent", event, provisional, signal);
-      return;
     }
-
-    await this.completeOutcome(outcome, event, provisional, signal);
   }
 
   private async restoreInteraction(
@@ -542,6 +579,8 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
     address: ChannelAddress,
     event: ChannelEvent<RawEvent>,
   ): Promise<SentChannelMessage | undefined | null> {
+    if (this.options.deliveryMode === "tools") return Promise.resolve(undefined);
+
     return sendPlaceholder({
       channel: this.options.channel,
       address,
@@ -594,7 +633,7 @@ export class ChannelAgentService<RawEvent = unknown, Output = string> {
 
     await this.reportError(error, { stage, event });
 
-    if (this.options.errorMessage === false) return;
+    if (this.options.errorMessage === false || this.options.deliveryMode === "tools") return;
 
     try {
       await this.deliver(eventAddress(event), event, provisional, this.options.errorMessage);

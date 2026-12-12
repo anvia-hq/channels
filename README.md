@@ -72,7 +72,10 @@ process.once("SIGTERM", () => {
 The bridge handles default message filtering, stable conversation sessions, acknowledgement
 reactions (for example `acknowledge: "👀"`), platform slash commands (`commands: true`),
 multimodal prompts, streaming edits, long-message splitting, native actions, and paused approval
-or question flows.
+or question flows. For explicit agent-controlled replies, register `createChannelTools({ channel })`
+on the agent and set `deliveryMode: "tools"` on the bridge. This mode does not publish final
+assistant output; approval/question prompts and interaction notices remain service-managed.
+See [tool-driven delivery](./docs/channel-agent.md#tool-driven-delivery).
 Use [the end-to-end guide](./docs/end-to-end.md) for agent construction, durable memory,
 interaction storage, attachment policy, and graceful shutdown.
 

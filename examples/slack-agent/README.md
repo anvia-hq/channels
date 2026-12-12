@@ -1,8 +1,9 @@
 # Slack agent example
 
 This example runs one Anvia agent behind a Slack app using Socket Mode. Direct messages and
-channel mentions are mapped to stable Anvia sessions. Responses stream into a placeholder message,
-and conversation history is stored in a local SQLite database.
+channel mentions are mapped to stable Anvia sessions. The agent sends replies explicitly through
+channel tools rather than publishing final output or streaming into a placeholder. Conversation
+history is stored in a local SQLite database.
 
 ## Configure Slack
 
@@ -36,7 +37,7 @@ SQLite database.
 
 ## Verify the live flow
 
-1. Send the app a direct message and confirm `Thinking…` becomes the final answer.
+1. Send the app a direct message and confirm its tool-delivered reply arrives without a placeholder.
 2. Mention the app in an invited channel and confirm it responds.
 3. Mention it inside an existing Slack thread and confirm the response remains in that thread.
 4. Send a contextual follow-up in the direct message, then restart and verify memory persists.

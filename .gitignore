@@ -11,3 +11,4 @@ examples/*/data/
 
 .release/
 .pi/
+.changes-verification-receipt.json

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "@anvia/channel/adapter";
+import type { SentChannelMessage } from "@anvia/channel";
 import {
   parseAgentContinuation,
   parseAgentInteractionRequest,
@@ -135,6 +136,7 @@ function serializePending(pending: PendingChannelAgentInteraction): string {
     interaction: typeof interaction;
     actionToken?: string;
     expiresAt?: number;
+    toolMessages?: readonly SentChannelMessage[];
   } = {
     continuation,
     interaction,
@@ -153,6 +155,9 @@ function serializePending(pending: PendingChannelAgentInteraction): string {
 
     value.expiresAt = pending.expiresAt;
   }
+
+  if (pending.toolMessages !== undefined)
+    value.toolMessages = parseToolMessages(pending.toolMessages);
 
   return JSON.stringify(value);
 }
@@ -196,13 +201,60 @@ function parsePending(value: unknown): PendingChannelAgentInteraction {
     interaction: typeof interaction;
     actionToken?: string;
     expiresAt?: number;
+    toolMessages?: readonly SentChannelMessage[];
   } = { continuation, interaction };
 
   if (actionToken !== undefined) pending.actionToken = actionToken;
 
   if (expiresAt !== undefined) pending.expiresAt = expiresAt;
 
+  if (parsed.toolMessages !== undefined)
+    pending.toolMessages = parseToolMessages(parsed.toolMessages);
+
   return pending;
+}
+
+function parseToolMessages(value: unknown): readonly SentChannelMessage[] {
+  if (!Array.isArray(value)) throw new TypeError("Stored channel tool messages are invalid");
+
+  return value.map((message: unknown) => {
+    if (
+      !isRecord(message) ||
+      typeof message.id !== "string" ||
+      message.id.length === 0 ||
+      !isRecord(message.address)
+    ) {
+      throw new TypeError("Stored channel tool message is invalid");
+    }
+
+    const address = message.address;
+
+    if (
+      typeof address.platform !== "string" ||
+      typeof address.conversationId !== "string" ||
+      (address.accountId !== undefined && typeof address.accountId !== "string") ||
+      (address.threadId !== undefined && typeof address.threadId !== "string")
+    ) {
+      throw new TypeError("Stored channel tool address is invalid");
+    }
+
+    const result: SentChannelMessage = {
+      id: message.id,
+      address: { platform: address.platform, conversationId: address.conversationId },
+    };
+    const normalized: {
+      platform: string;
+      conversationId: string;
+      accountId?: string;
+      threadId?: string;
+    } = { ...result.address };
+
+    if (typeof address.accountId === "string") normalized.accountId = address.accountId;
+
+    if (typeof address.threadId === "string") normalized.threadId = address.threadId;
+
+    return { id: message.id, address: normalized };
+  });
 }
 
 function sqliteIdentifier(value: string): string {

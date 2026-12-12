@@ -96,9 +96,25 @@ const service = createChannelAgent({
 `channelConversationUserSession` is the explicit name for the default sender-isolated strategy.
 Return `undefined` from a custom `createSession` to run a particular event without memory.
 
-Streaming is enabled automatically when the agent model reports streaming support. Set
-`streaming.enabled` explicitly to override detection. Set `streaming.placeholder` to `false` to
-buffer the result and send only the final response.
+In the default `deliveryMode: "response"`, streaming is enabled automatically when the agent model
+reports streaming support. Set `streaming.enabled` explicitly to override detection. Set
+`streaming.placeholder` to `false` to buffer the result and send only the final response.
+
+## Tool-driven replies
+
+Register `createChannelTools({ channel })` on the agent and set `deliveryMode: "tools"` on the
+service when replies should be explicit tool calls rather than final assistant output. Instruct
+the agent to use `channel_send` for user-facing messages. Tool mode allows multiple messages or
+silence and does not publish model text, placeholders, or automatic error/empty-response messages.
+Use `onOutcome` for application-side outcome handling and `onError` for failures.
+
+Tools are bound to the current conversation and adapter instance. Capability-gated `channel_edit`,
+`channel_react`, and `channel_delete` operate on the incoming message (reactions only) or messages
+owned by the run. Owned receipts persist with approval/question continuations. The initial tools
+support text only; operation-ID deduplication is process-local, not durable exactly-once delivery.
+See the [tool-driven delivery guide](../../docs/channel-agent.md#tool-driven-delivery) for setup,
+arguments, cancellation behavior, and retry limits. The [Slack example](../../examples/slack-agent)
+uses this mode; default response delivery remains supported for existing applications.
 
 ## Questions and approvals
 
