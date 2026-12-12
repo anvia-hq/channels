@@ -98,7 +98,11 @@ await service.start();
 Tools bind to the active service run using asynchronous execution context; register them on the
 same agent used by the service. They do not accept destination IDs. Calls outside an active run,
 through another adapter instance, after cancellation, or after a timeout are rejected. Custom
-executors must invoke tools within the service call's asynchronous context.
+executors must invoke tools within the service call's asynchronous context. When a platform's event
+ID differs from its message ID, supply `incomingMessageRef` to resolve the incoming message handle;
+for Slack, use `createChannelTools({ channel, incomingMessageRef: slackMessageRef })` with
+`slackMessageRef` imported from `@anvia/slack`. Resolver destinations are ignored: the service's
+current conversation remains authoritative.
 
 | Tool             | Arguments                  | Availability                     |
 | ---------------- | -------------------------- | -------------------------------- |

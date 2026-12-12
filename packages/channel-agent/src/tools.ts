@@ -12,6 +12,7 @@ import { eventAddress } from "./options.js";
 
 type ChannelToolScope = {
   channel: Channel;
+  event: ChannelEvent;
   address: ChannelAddress;
   sourceMessageId: string;
   signal: AbortSignal;
@@ -52,6 +53,7 @@ export async function withChannelToolScope<Value>(
 ): Promise<Value> {
   const scope: ChannelToolScope = {
     channel,
+    event,
     address: eventAddress(event),
     sourceMessageId: event.type === "action" ? event.messageId : event.id,
     signal,
@@ -70,6 +72,7 @@ export async function withChannelToolScope<Value>(
 
 export type ChannelToolsOptions<RawEvent = unknown> = Readonly<{
   channel: Channel<RawEvent>;
+  incomingMessageRef?: (event: ChannelEvent<RawEvent>) => SentChannelMessage | undefined;
 }>;
 
 export function createChannelTools<RawEvent>(
@@ -246,10 +249,16 @@ export function createChannelTools<RawEvent>(
       { messageId: text, reaction: text },
       ["reaction"],
       async (args, scope) => {
-        const id =
-          args.messageId === undefined ? scope.sourceMessageId : readString(args, "messageId");
+        const source =
+          options.incomingMessageRef === undefined
+            ? { id: scope.sourceMessageId, address: scope.address }
+            : options.incomingMessageRef(scope.event as ChannelEvent<RawEvent>);
+        const id = args.messageId === undefined ? source?.id : readString(args, "messageId");
+
+        if (id === undefined) throw new Error("Incoming event has no reactable message reference");
+
         const receipt =
-          id === scope.sourceMessageId ? { id, address: scope.address } : ownedMessage(args, scope);
+          id === source?.id ? { id, address: scope.address } : ownedMessage(args, scope);
         await channel.react?.(receipt, readString(args, "reaction"));
         return { id };
       },
